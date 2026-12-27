@@ -8,6 +8,8 @@ package org.thoughtcrime.securesms.dependencies
 import okhttp3.Response
 import org.signal.core.util.crypto.AttachmentSecretStore
 import org.signal.emoji.EmojiDependencies
+import org.signal.emoji.InlineMediaSource
+import org.thoughtcrime.securesms.components.emoji.CustomInlineMediaSource
 import org.thoughtcrime.securesms.crypto.AppAttachmentSecretStore
 import org.thoughtcrime.securesms.jobmanager.impl.AutoDownloadEmojiConstraint
 import org.thoughtcrime.securesms.keyvalue.SignalStore
@@ -29,6 +31,8 @@ object EmojiDependenciesProvider : EmojiDependencies.Provider {
   override fun provideDownloadedJumboSheets(version: Int): Set<String> = SignalStore.emoji.getJumboEmojiSheets(version)
 
   override fun onJumboSheetDownloaded(version: Int, sheet: String) = SignalStore.emoji.addJumboEmojiSheet(version, sheet)
+
+  override fun provideInlineMediaSource(): InlineMediaSource = CustomInlineMediaSource
 
   private object S3RemoteSource : EmojiDependencies.RemoteSource {
     override val staticPath: String = S3.STATIC_PATH

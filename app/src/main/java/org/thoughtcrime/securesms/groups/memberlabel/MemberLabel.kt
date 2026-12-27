@@ -10,6 +10,7 @@ import org.signal.core.util.BidiUtil
 import org.signal.core.util.BreakIteratorCompat
 import org.signal.core.util.StringUtil
 import org.signal.emoji.EmojiUtil
+import org.signal.emoji.isCustomEmoji
 import org.thoughtcrime.securesms.conversation.colors.NameColor
 import org.thoughtcrime.securesms.recipients.Recipient
 
@@ -54,13 +55,16 @@ data class MemberLabel(
       return truncateLabelText(collapsed)
     }
 
+    /** Whether [text] can be a label as it is, without [truncateLabelText] cutting it short. */
+    fun fitsLabelLimits(text: CharSequence): Boolean = truncateLabelText(text.toString()) == text.toString()
+
     /**
-     * Returns [emoji] if it is a single valid emoji within [MAX_EMOJI_BYTES], otherwise null.
+     * Returns [emoji] if it is a single valid emoji, or a custom emoji `:token:`, within [MAX_EMOJI_BYTES], otherwise null.
      */
     @JvmStatic
     fun sanitizeEmoji(emoji: String?): String? {
       val trimmed = StringUtil.trimToFit(emoji, MAX_EMOJI_BYTES)
-      return trimmed.takeIf { it.isNotBlank() && EmojiUtil.isEmoji(it) }
+      return trimmed.takeIf { it.isNotBlank() && (EmojiUtil.isEmoji(it) || isCustomEmoji(it)) }
     }
   }
 }

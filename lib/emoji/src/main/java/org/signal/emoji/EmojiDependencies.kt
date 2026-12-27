@@ -58,6 +58,10 @@ object EmojiDependencies {
   val remote: RemoteSource
     get() = _provider.provideRemote()
 
+  /** Signal+: finds custom emoji and inline media in Compose text, or null if there aren't any to draw. */
+  val inlineMediaSource: InlineMediaSource?
+    get() = if (this::_provider.isInitialized) _provider.provideInlineMediaSource() else null
+
   /** Whether current network conditions and settings permit downloading jumbomoji. */
   @JvmStatic
   fun canAutoDownloadJumboEmoji(): Boolean = _provider.provideCanAutoDownloadJumboEmoji()
@@ -76,6 +80,7 @@ object EmojiDependencies {
     fun provideCanAutoDownloadJumboEmoji(): Boolean
     fun provideDownloadedJumboSheets(version: Int): Set<String>
     fun onJumboSheetDownloaded(version: Int, sheet: String)
+    fun provideInlineMediaSource(): InlineMediaSource? = null
   }
 
   interface RemoteSource {

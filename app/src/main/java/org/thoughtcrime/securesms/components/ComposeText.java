@@ -55,17 +55,8 @@ import java.util.regex.Pattern;
 
 import static org.thoughtcrime.securesms.database.MentionUtil.MENTION_STARTER;
 
-import android.text.Editable;
-import android.text.Selection;
-import android.text.SpannableStringBuilder;
-import android.text.TextWatcher;
-
-import org.thoughtcrime.securesms.components.emoji.CustomEmojiAliasResolver;
-import org.thoughtcrime.securesms.components.emoji.CustomEmojiLiteralResolver;
 import org.thoughtcrime.securesms.components.emoji.CustomEmojiRegistry;
-import org.thoughtcrime.securesms.components.emoji.InlineMediaDeleter;
-import org.thoughtcrime.securesms.components.emoji.InlineMediaProvider;
-import org.thoughtcrime.securesms.components.emoji.InlineMediaSpan;
+import org.thoughtcrime.securesms.components.emoji.InlineMediaTextWatcher;
 
 public class ComposeText extends EmojiEditText {
 
@@ -84,42 +75,6 @@ public class ComposeText extends EmojiEditText {
   @Nullable private InlineQueryChangedListener    inlineQueryChangedListener;
   @Nullable private StylingChangedListener        stylingChangedListener;
   @Nullable private OnPasteListener               onPasteListener;
-
-  private boolean inlineMediaChangeInProgress = false;
-
-  private final TextWatcher inlineMediaWatcher = new TextWatcher() {
-    @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-    @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-
-    @Override
-    public void afterTextChanged(Editable s) {
-      if (inlineMediaChangeInProgress || s == null) {
-        return;
-      }
-
-      inlineMediaChangeInProgress = true;
-      try {
-        CustomEmojiAliasResolver.swapCompletedAliases(s, getContext());
-        CustomEmojiLiteralResolver.swapCompletedLiterals(s, getContext());
-
-        int selectionStart = getSelectionStart();
-        int selectionEnd   = getSelectionEnd();
-
-        SpannableStringBuilder updated = InlineMediaProvider.inlinify(s, ComposeText.this);
-        if (!sameTextAndInlineSpans(s, updated)) {
-          s.replace(0, s.length(), updated);
-          int newLen = s.length();
-          Selection.setSelection(
-              s,
-              Math.max(0, Math.min(selectionStart, newLen)),
-              Math.max(0, Math.min(selectionEnd, newLen))
-          );
-        }
-      } finally {
-        inlineMediaChangeInProgress = false;
-      }
-    }
-  };
 
   private boolean isClosingColonOfCustomEmojiToken(@NonNull CharSequence text, int colonIndex) {
     Context appContext = getContext().getApplicationContext();
@@ -141,32 +96,6 @@ public class ComposeText extends EmojiEditText {
     }
 
     return false;
-  }
-
-  private boolean sameTextAndInlineSpans(@NonNull Editable current, @NonNull SpannableStringBuilder updated) {
-    if (!current.toString().contentEquals(updated)) {
-      return false;
-    }
-
-    InlineMediaSpan[] currentSpans = current.getSpans(0, current.length(), InlineMediaSpan.class);
-    InlineMediaSpan[] updatedSpans = updated.getSpans(0, updated.length(), InlineMediaSpan.class);
-
-    if (currentSpans.length != updatedSpans.length) {
-      return false;
-    }
-
-    for (int i = 0; i < currentSpans.length; i++) {
-      int cs = current.getSpanStart(currentSpans[i]);
-      int ce = current.getSpanEnd(currentSpans[i]);
-      int us = updated.getSpanStart(updatedSpans[i]);
-      int ue = updated.getSpanEnd(updatedSpans[i]);
-
-      if (cs != us || ce != ue) {
-        return false;
-      }
-    }
-
-    return true;
   }
 
   public ComposeText(Context context) {
@@ -493,10 +422,7 @@ public class ComposeText extends EmojiEditText {
       public void onDestroyActionMode(ActionMode mode) {}
     });
 
-    // Delete a whole :token: / :url: chip in one backspace (mirrors MentionDeleter). Registered
-    // before inlineMediaWatcher so the chip is gone before the re-inlinify pass re-renders the text.
-    addTextChangedListener(new InlineMediaDeleter());
-    addTextChangedListener(inlineMediaWatcher);
+    InlineMediaTextWatcher.attach(this);
   }
 
   private void setHintWithChecks(@Nullable CharSequence newHint) {

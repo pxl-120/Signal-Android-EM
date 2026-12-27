@@ -9,7 +9,6 @@ import android.widget.ImageView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import org.signal.core.util.ThreadUtil;
 import org.thoughtcrime.securesms.keyvalue.SignalStore;
 
 public final class CustomEmojiImageBinder {
@@ -93,29 +92,14 @@ public final class CustomEmojiImageBinder {
       return new ReplacementCharDrawable(resolveGlyphColor(context));
     }
 
-    InlineMediaDrawable wrapper = new InlineMediaDrawable(sizePx);
-
-    Drawable cached = InlineMediaProvider.getCachedDrawable(context, token);
-    if (cached != null) {
-      wrapper.setLoadedDrawable(cached, sizePx);
-      return wrapper;
-    }
-
-    InlineMediaProvider.ensureLoadedAsync(token, source, () -> ThreadUtil.runOnMain(() -> {
-      Drawable loaded = InlineMediaProvider.getCachedDrawable(context, token);
-      if (loaded != null) {
-        wrapper.setLoadedDrawable(loaded, sizePx);
-      }
-    }));
-
-    return wrapper;
+    return InlineMediaProvider.createDrawable(context, token, source, sizePx);
   }
 
   private static boolean isRemoteSource(@NonNull String source) {
     return source.startsWith("http://") || source.startsWith("https://");
   }
 
-  private static int resolveGlyphColor(@NonNull Context context) {
+  static int resolveGlyphColor(@NonNull Context context) {
     TypedArray attrs = context.obtainStyledAttributes(new int[]{ android.R.attr.textColorSecondary });
     try {
       return attrs.getColor(0, 0xFF888888);

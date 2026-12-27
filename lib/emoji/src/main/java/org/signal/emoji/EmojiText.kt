@@ -29,7 +29,7 @@ fun EmojiText(
     Text(
       text = annotatedText,
       inlineContent = inlineContent,
-      style = style,
+      style = style.withRoomForInlineMedia(inlineContent),
       color = color,
       textAlign = textAlign,
       maxLines = maxLines,

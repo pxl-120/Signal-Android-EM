@@ -49,22 +49,24 @@ fun Emojifier(
     )
   }
 ) {
-  if (useSystemEmoji) {
+  val inlineMedia = rememberInlineMedia(text, fontSize)
+
+  if (useSystemEmoji && inlineMedia.isEmpty()) {
     content(buildAnnotatedString { append(text) }, emptyMap())
     return
   }
 
   val context = LocalContext.current
 
-  val foundEmojis: List<EmojiParser.Candidate> = remember(text) {
-    EmojiProvider.getCandidates(text)?.list.orEmpty()
+  val foundEmojis: List<EmojiParser.Candidate> = remember(text, useSystemEmoji) {
+    if (useSystemEmoji) emptyList() else EmojiProvider.getCandidates(text)?.list.orEmpty()
   }
-  val inlineContentByEmoji: Map<String, InlineTextContent> = remember(text, fontSize) {
+  val inlineContentByEmoji: Map<String, InlineTextContent> = remember(foundEmojis, fontSize) {
     foundEmojis.associate { it.drawInfo.emoji to createInlineContent(context, it.drawInfo.emoji, fontSize) }
   }
 
-  val annotatedString = remember(text) { buildAnnotatedString(text, foundEmojis) }
-  content(annotatedString, inlineContentByEmoji)
+  val annotatedString = remember(text, foundEmojis, inlineMedia.keys) { buildAnnotatedString(text, foundEmojis, inlineMedia.keys) }
+  content(annotatedString, inlineContentByEmoji + inlineMedia.mapKeys { it.key.inlineContentId })
 }
 
 private fun createInlineContent(context: Context, emoji: String, fontSize: TextUnit): InlineTextContent {
@@ -79,26 +81,42 @@ private fun createInlineContent(context: Context, emoji: String, fontSize: TextU
 }
 
 /**
- * Constructs an [AnnotatedString] from [text], substituting each emoji in [foundEmojis] with an inline content placeholder.
+ * Constructs an [AnnotatedString] from [text], substituting each emoji in [foundEmojis] and each piece of [inlineMedia]
+ * with an inline content placeholder.
+ *
+ * An emoji collapses to a single character, which callers such as StyledText account for when they map offsets. Inline
+ * media keeps its characters beneath the placeholder instead, so it shifts nothing and is still read out by its name.
  */
 private fun buildAnnotatedString(
   text: String,
-  foundEmojis: List<EmojiParser.Candidate>
+  foundEmojis: List<EmojiParser.Candidate>,
+  inlineMedia: Set<InlineMedia>
 ): AnnotatedString = buildAnnotatedString {
   var nextSegmentStartIndex = 0
 
-  foundEmojis.forEach { emoji ->
-    if (emoji.startIndex > nextSegmentStartIndex) {
-      append(text, start = nextSegmentStartIndex, end = emoji.startIndex)
+  val emojis = foundEmojis.map { Substitution(start = it.startIndex, end = it.endIndex, contentId = it.drawInfo.emoji, alternateText = null) }
+  val media = inlineMedia
+    .filter { media -> emojis.none { it.start < media.end && media.start < it.end } }
+    .map { Substitution(start = it.start, end = it.end, contentId = it.inlineContentId, alternateText = text.substring(it.start, it.end)) }
+
+  (emojis + media).sortedBy { it.start }.forEach { substitution ->
+    if (substitution.start > nextSegmentStartIndex) {
+      append(text, start = nextSegmentStartIndex, end = substitution.start)
     }
-    appendInlineContent(emoji.drawInfo.emoji)
-    nextSegmentStartIndex = emoji.endIndex
+    if (substitution.alternateText != null) {
+      appendInlineContent(substitution.contentId, substitution.alternateText)
+    } else {
+      appendInlineContent(substitution.contentId)
+    }
+    nextSegmentStartIndex = substitution.end
   }
 
   if (nextSegmentStartIndex < text.length) {
     append(text, start = nextSegmentStartIndex, end = text.length)
   }
 }
+
+private class Substitution(val start: Int, val end: Int, val contentId: String, val alternateText: String?)
 
 @Composable
 fun EmojiImage(
@@ -111,7 +129,7 @@ fun EmojiImage(
   }
 
   val context = LocalContext.current
-  val drawable = remember(emoji) { EmojiProvider.getEmojiDrawable(context, emoji) }
+  val drawable = remember(emoji) { createCustomEmojiDrawable(context, emoji) ?: EmojiProvider.getEmojiDrawable(context, emoji) }
   val painter = rememberDrawablePainter(drawable)
 
   Image(

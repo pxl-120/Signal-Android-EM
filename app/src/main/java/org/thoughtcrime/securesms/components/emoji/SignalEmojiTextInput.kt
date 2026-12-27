@@ -45,7 +45,11 @@ import org.signal.emoji.EmojiTextInputParams
 object SignalEmojiTextInput : EmojiTextInput {
 
   @Composable
-  override fun Content(params: EmojiTextInputParams, modifier: Modifier) {
+  override fun Content(params: EmojiTextInputParams, modifier: Modifier) = Content(params, modifier, onViewCreated = {})
+
+  /** @param onViewCreated Signal+: lets a field add to the view behind it, such as live custom emoji. */
+  @Composable
+  fun Content(params: EmojiTextInputParams, modifier: Modifier, onViewCreated: (EmojiEditText) -> Unit) {
     val currentParams by rememberUpdatedState(params)
     var focused by remember { mutableStateOf(false) }
 
@@ -66,6 +70,7 @@ object SignalEmojiTextInput : EmojiTextInput {
       params = params,
       currentParams = { currentParams },
       onFocusChanged = { focused = it },
+      onViewCreated = onViewCreated,
       modifier = modifier
         .fillMaxWidth()
         .then(params.focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
@@ -73,7 +78,7 @@ object SignalEmojiTextInput : EmojiTextInput {
   }
 
   @Composable
-  private fun EditText(params: EmojiTextInputParams, currentParams: () -> EmojiTextInputParams, onFocusChanged: (Boolean) -> Unit, modifier: Modifier) {
+  private fun EditText(params: EmojiTextInputParams, currentParams: () -> EmojiTextInputParams, onFocusChanged: (Boolean) -> Unit, onViewCreated: (EmojiEditText) -> Unit, modifier: Modifier) {
     val fontFamily = params.textStyle.fontFamily
     val typeface: Typeface? = if (fontFamily != null && fontFamily !is SystemFontFamily) {
       LocalFontFamilyResolver.current.resolveAsTypeface(fontFamily).value
@@ -87,6 +92,8 @@ object SignalEmojiTextInput : EmojiTextInput {
           background = null
           setPadding(0, 0, 0, 0)
           params.maxCharacters?.let { EditTextUtil.addGraphemeClusterLimitFilter(this, it) }
+
+          onViewCreated(this)
 
           doAfterTextChanged { text ->
             val value = text?.toString().orEmpty()

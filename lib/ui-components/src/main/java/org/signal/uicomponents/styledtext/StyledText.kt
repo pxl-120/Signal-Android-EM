@@ -32,6 +32,7 @@ import org.signal.core.ui.compose.Previews
 import org.signal.emoji.EmojiDependencies
 import org.signal.emoji.EmojiProvider
 import org.signal.emoji.Emojifier
+import org.signal.emoji.withRoomForInlineMedia
 import org.signal.uicomponents.spoiler.SPOILER_ANNOTATION_TAG
 import org.signal.uicomponents.spoiler.SpoilerState
 import org.signal.uicomponents.spoiler.SpoilerText
@@ -81,7 +82,7 @@ fun StyledText(
       },
       spoilerState = spoilerState,
       inlineContent = if (inlineContent.isEmpty()) emojiInlineContent else emojiInlineContent + inlineContent,
-      style = style,
+      style = style.withRoomForInlineMedia(emojiInlineContent),
       color = color,
       minLines = minLines,
       maxLines = maxLines,

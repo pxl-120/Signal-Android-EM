@@ -7,6 +7,7 @@ package org.thoughtcrime.securesms.groups.memberlabel
 
 import android.os.Bundle
 import android.view.View
+import android.widget.Toast
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,8 +19,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -29,7 +28,6 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,14 +35,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.os.bundleOf
@@ -52,15 +46,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.signal.core.ui.compose.AllDevicePreviews
 import org.signal.core.ui.compose.Buttons
 import org.signal.core.ui.compose.CircularProgressWrapper
-import org.signal.core.ui.compose.ClearableTextField
 import org.signal.core.ui.compose.ComposeFragment
 import org.signal.core.ui.compose.Previews
 import org.signal.core.ui.compose.Scaffolds
 import org.signal.core.ui.compose.SignalIcons
+import org.signal.core.ui.compose.requestFocusWhenReady
 import org.signal.core.ui.viewModel
 import org.signal.core.util.isNotNullOrBlank
 import org.signal.core.util.requireParcelableCompat
+import org.signal.emoji.EmojiImage
 import org.signal.emoji.Emojifier
+import org.signal.emoji.isCustomEmoji
 import org.thoughtcrime.securesms.R
 import org.thoughtcrime.securesms.avatar.AvatarImage
 import org.thoughtcrime.securesms.conversation.colors.NameColor
@@ -169,7 +165,14 @@ class MemberLabelFragment : ComposeFragment(), ReactWithAnyEmojiBottomSheetDialo
       .show(childFragmentManager, EMOJI_PICKER_DIALOG_TAG)
   }
 
-  override fun onReactWithAnyEmojiSelected(emoji: String) = viewModel.onLabelEmojiChanged(emoji)
+  override fun onReactWithAnyEmojiSelected(emoji: String) {
+    if (isCustomEmoji(emoji) && MemberLabel.sanitizeEmoji(emoji) == null) {
+      Toast.makeText(requireContext(), R.string.GroupMemberLabel__custom_emoji_name_too_long, Toast.LENGTH_LONG).show()
+    } else {
+      viewModel.onLabelEmojiChanged(emoji)
+    }
+  }
+
   override fun onReactWithAnyEmojiDialogDismissed() = Unit
 }
 
@@ -188,10 +191,8 @@ private fun MemberLabelScreenUi(
   ) { paddingValues ->
 
     val focusRequester = remember { FocusRequester() }
-    val keyboardController = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) {
-      focusRequester.requestFocus()
-      keyboardController?.show()
+      focusRequester.requestFocusWhenReady()
     }
 
     Box(
@@ -215,15 +216,20 @@ private fun MemberLabelScreenUi(
           modifier = Modifier.padding(top = 8.dp, bottom = 24.dp)
         )
 
-        LabelTextField(
-          labelEmoji = state.labelEmoji,
-          labelText = state.labelText,
+        MemberLabelTextField(
+          value = state.labelText,
+          onValueChange = callbacks::onLabelTextChanged,
           remainingCharacters = state.remainingCharacters,
-          onLabelTextChange = callbacks::onLabelTextChanged,
-          onEmojiChange = callbacks::onSetEmojiClicked,
+          hasClearableContent = state.labelText.isNotEmpty() || state.labelEmoji.isNotEmpty(),
           onClear = callbacks::onClearLabelClicked,
-          onSave = callbacks::onSaveClicked,
-          modifier = Modifier.focusRequester(focusRequester)
+          onDone = callbacks::onSaveClicked,
+          focusRequester = focusRequester,
+          leadingIcon = {
+            EmojiPickerButton(
+              selectedEmoji = state.labelEmoji,
+              onEmojiSelected = callbacks::onSetEmojiClicked
+            )
+          }
         )
 
         Text(
@@ -271,48 +277,6 @@ private fun MemberLabelScreenUi(
 }
 
 @Composable
-private fun LabelTextField(
-  labelEmoji: String?,
-  labelText: String,
-  remainingCharacters: Int,
-  onLabelTextChange: (String) -> Unit,
-  onEmojiChange: () -> Unit,
-  onClear: () -> Unit,
-  onSave: () -> Unit,
-  modifier: Modifier = Modifier
-) {
-  ClearableTextField(
-    value = labelText,
-    onValueChange = onLabelTextChange,
-    onClear = onClear,
-    clearContentDescription = stringResource(R.string.GroupMemberLabel__accessibility_clear_label),
-    placeholder = { Text(stringResource(R.string.GroupMemberLabel__label_text_placeholder)) },
-    leadingIcon = {
-      EmojiPickerButton(
-        selectedEmoji = labelEmoji,
-        onEmojiSelected = onEmojiChange
-      )
-    },
-    enabled = true,
-    singleLine = true,
-    keyboardOptions = KeyboardOptions(
-      capitalization = KeyboardCapitalization.Sentences,
-      imeAction = ImeAction.Done
-    ),
-    keyboardActions = KeyboardActions(onDone = { onSave() }),
-    hasClearableContent = { labelText.isNotEmpty() || !labelEmoji.isNullOrEmpty() },
-    charactersRemainingBeforeLimit = remainingCharacters,
-    countdownConfig = ClearableTextField.CountdownConfig(displayThreshold = 9, warnThreshold = 5),
-    colors = TextFieldDefaults.colors(
-      unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-      focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-      disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
-    ),
-    modifier = modifier
-  )
-}
-
-@Composable
 private fun EmojiPickerButton(
   onEmojiSelected: () -> Unit,
   selectedEmoji: String?
@@ -320,7 +284,9 @@ private fun EmojiPickerButton(
   IconButton(
     onClick = onEmojiSelected
   ) {
-    if (selectedEmoji.isNotNullOrBlank()) {
+    if (selectedEmoji != null && isCustomEmoji(selectedEmoji)) {
+      EmojiImage(emoji = selectedEmoji, modifier = Modifier.size(28.dp))
+    } else if (selectedEmoji.isNotNullOrBlank()) {
       ProvideTextStyle(MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp)) {
         Emojifier(text = selectedEmoji) { annotatedText, inlineContent ->
           Text(

@@ -17,6 +17,8 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import org.signal.core.util.ThreadUtil;
+import org.signal.emoji.InlineMedia;
 import org.thoughtcrime.securesms.keyvalue.SignalStore;
 
 import java.io.ByteArrayOutputStream;
@@ -57,6 +59,7 @@ public final class InlineMediaProvider {
   private static final ExecutorService EXECUTOR           = Executors.newCachedThreadPool();
   private static final int             MAX_CACHE_BYTES    = 20 * 1024 * 1024;
   private static final float           INLINE_MEDIA_SCALE = 1.6f;
+  private static final float           LINE_HEIGHT_EM     = 1.2f;
 
   private static final LruCache<String, byte[]> DATA_CACHE = new LruCache<String, byte[]>(MAX_CACHE_BYTES) {
     @Override
@@ -97,6 +100,34 @@ public final class InlineMediaProvider {
     }
 
     return builder;
+  }
+
+  /** What {@link #inlinify} would draw in {@code text}, for hosts without a {@link TextView} (Compose). */
+  static @NonNull List<InlineMedia> findInlineMedia(@NonNull Context appContext, @NonNull CharSequence text) {
+    return new ArrayList<>(collectMatches(appContext, text));
+  }
+
+  /**
+   * A standalone drawable for one piece of media, {@code heightPx} tall. Returns a placeholder immediately and swaps
+   * the real (possibly animated) image in once it loads, invalidating itself.
+   */
+  static @NonNull Drawable createDrawable(@NonNull Context context, @NonNull String cacheKey, @NonNull String source, int heightPx) {
+    InlineMediaDrawable wrapper = new InlineMediaDrawable(heightPx);
+
+    Drawable cached = getCachedDrawable(context, cacheKey);
+    if (cached != null) {
+      wrapper.setLoadedDrawable(cached, heightPx);
+      return wrapper;
+    }
+
+    ensureLoadedAsync(cacheKey, source, () -> ThreadUtil.runOnMain(() -> {
+      Drawable loaded = getCachedDrawable(context, cacheKey);
+      if (loaded != null) {
+        wrapper.setLoadedDrawable(loaded, heightPx);
+      }
+    }));
+
+    return wrapper;
   }
 
   /** All inline-media matches (URLs + custom tokens) in {@code text}, earliest first, non-overlapping. */
@@ -333,7 +364,7 @@ public final class InlineMediaProvider {
     PENDING.clear();
   }
 
-  private static final class Match {
+  private static final class Match implements InlineMedia {
     final int     start;
     final int     end;
     final String  cacheKey;
@@ -355,6 +386,27 @@ public final class InlineMediaProvider {
     /** A range whose remote media is blocked by the inline-media setting; rendered as a replacement glyph. */
     static Match blocked(int start, int end) {
       return new Match(start, end, null, null, true);
+    }
+
+    @Override
+    public int getStart() {
+      return start;
+    }
+
+    @Override
+    public int getEnd() {
+      return end;
+    }
+
+    @Override
+    public float getHeightInEm() {
+      return blocked ? LINE_HEIGHT_EM : LINE_HEIGHT_EM * INLINE_MEDIA_SCALE;
+    }
+
+    @Override
+    public @NonNull Drawable createDrawable(@NonNull Context context, int heightPx) {
+      return blocked ? new ReplacementCharDrawable(CustomEmojiImageBinder.resolveGlyphColor(context))
+                     : InlineMediaProvider.createDrawable(context, cacheKey, source, heightPx);
     }
   }
 }

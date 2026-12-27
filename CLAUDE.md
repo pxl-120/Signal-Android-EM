@@ -18,7 +18,7 @@ Signal:
   for privacy. A bare URL — or any `:url:` while the toggle is off — stays plain text and keeps its
   normal link preview.
 - **Custom emoji tokens** — text like `:pepega:` renders as a (possibly animated) inline image,
-  in message bubbles, the compose field, the emoji picker, and reactions.
+  in message bubbles, the compose field, the emoji picker, reactions, and group member labels.
 - **Importable emoji packs** — a ZIP pack can be imported from the Appearance settings, either from a
   **local file** or from a **URL** (paired with a `{"version":…}` endpoint that auto-updates the pack on
   app start whenever the version string changes).
@@ -148,6 +148,8 @@ Nearly all new code lives in **`app/src/main/java/org/thoughtcrime/securesms/com
 | `InlineMediaDrawable.java` | A `Drawable`+`Animatable` wrapper that lets a span be attached **immediately** (as a 0-size placeholder) and have its real drawable swapped in **later, in place**, once the bytes load. |
 | `InlineMediaSpan.java` | An `AnimatingImageSpan` that sizes/aligns the wrapped drawable to the line (scaled to `1.6×` line height) without disturbing surrounding text metrics. |
 | `ReplacementCharDrawable.java` | Draws the U+FFFD glyph (`�`), shown in place of remote media that the privacy toggle blocks from loading (see *pack format* / *caveats*). |
+| `InlineMediaTextWatcher.java` | Live custom emoji for any `EditText`: swaps completed aliases/literals for their token, re-runs `inlinify` on edits, and installs `InlineMediaDeleter`. `attach(editText[, swapFilter])`; used by `ComposeText` and the member label field. |
+| `CustomInlineMediaSource.kt` | Hands the same matches to **Compose** text, through `:lib:emoji`'s `InlineMediaSource` hook (see *Compose text* below). |
 | `InlineMediaDeleter.java` | A compose-field `TextWatcher` (modeled on upstream `MentionDeleter`) that deletes a **whole `:token:` / `:url:` chip in one backspace** when a deletion lands inside its `InlineMediaSpan`, instead of nibbling one char at a time. Fixes older-Android where a backspace only *shrinks* the `ReplacementSpan` (leaving a half-token that keeps rendering as an image and can leak a stale span into a retyped token); a no-op on Android versions that already delete the span atomically. |
 
 **Rendering data flow (`inlinify`):**
@@ -189,12 +191,18 @@ attrs… — into the **`:lib:emoji`** module, package **`org.signal.emoji`**; f
 **Message transcript rendering**
 - `components/emoji/EmojiTextView.kt` (Kotlin since upstream ~v8.2x) — `emojify(...)` runs its result
   through `InlineMediaProvider.inlinify(...)` so bubbles render tokens + inline URLs.
+- **Compose text** — `:lib:emoji`'s `Emojifier` (and so `EmojiText`, `StyledText`, `EmojiImage`) draws whatever
+  `EmojiDependencies.inlineMediaSource` finds, so **every** Compose surface that goes through it gets custom emoji:
+  media captions, member labels, profile about, etc. The hook is `lib/emoji/.../InlineMedia.kt`, supplied by
+  `EmojiDependenciesProvider` → `CustomInlineMediaSource`. A token keeps its characters beneath the image, so
+  text offsets don't shift. Multi-line text must use `TextStyle.withRoomForInlineMedia(...)`, or a fixed line
+  height makes emotes cover the neighbouring lines.
 - `conversation/ConversationItem.java` — `shouldSuppressLinkPreview(...)`: when the inline-URL toggle
   is **on** and the body contains a `:url:`, suppress the normal link-preview card (avoids showing both
   the inline media and a preview for the same URL). When the toggle is off, never suppresses.
 
 **Compose field (live preview)**
-- `components/ComposeText.java` — a `TextWatcher` re-runs `inlinify` on edits and replaces the
+- `components/ComposeText.java` — attaches `InlineMediaTextWatcher`, which re-runs `inlinify` on edits and replaces the
   editable only when text/inline-span ranges actually changed (`sameTextAndInlineSpans`), preserving
   the selection. The same watcher swaps a completed hand-typed `:alias:` → `:token:`
   (`CustomEmojiAliasResolver`) and a completed colon-free **literal** — a whole word finished with a
@@ -234,6 +242,16 @@ once, there. (The classic view-based picker, and our hooks in it, are gone since
   instead of Unicode canonicalization.
 - `messages/DataMessageProcessor.kt` — **critical**: accepts incoming reactions that are custom tokens
   (`handleReaction` / `handleStoryReaction`), which upstream would reject via `EmojiUtil.isEmoji`.
+
+**Group member labels** (`groups/memberlabel/`; the emote before the text + the text itself)
+- `MemberLabel.kt` — `sanitizeEmoji` is what upstream uses to drop any label emoji that isn't Unicode, on save *and*
+  on display; ours also accepts a registered `:token:`. Signal's limits still apply: 48 bytes for the emoji, and 24
+  characters for the text, where a token counts as all of its characters.
+- `MemberLabelTextField.kt` — replaces upstream's Compose text field with a view-backed one, so tokens are drawn while
+  typing. An alias/literal is only swapped for its token if the result still fits the limit.
+- `MemberLabelFragment.kt` — uses that field; draws a custom emote in the picker button; says so if a name is too long.
+- Display needs nothing of its own: the chat header is an `EmojiTextView`, everything else goes through `Emojifier`.
+- Stock Signal drops the emote before the text, and shows tokens in the text as plain `:token:`.
 
 **Search** (all delegate to `CustomEmojiRegistry.searchTokens(...)`, which matches by token, **alias or literal**
 and always returns the canonical token)
