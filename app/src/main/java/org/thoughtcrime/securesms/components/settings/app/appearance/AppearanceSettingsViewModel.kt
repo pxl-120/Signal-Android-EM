@@ -1,79 +1,222 @@
+/*
+ * Copyright 2026 Signal Messenger, LLC
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 package org.thoughtcrime.securesms.components.settings.app.appearance
 
-import android.app.Activity
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
-import org.signal.core.util.AppUtil
-import org.thoughtcrime.securesms.dependencies.AppDependencies
-import org.thoughtcrime.securesms.jobs.EmojiSearchIndexDownloadJob
-import org.thoughtcrime.securesms.keyvalue.PlainTextKeyValueStore
-import org.thoughtcrime.securesms.keyvalue.SettingsValues.Theme
-import org.thoughtcrime.securesms.keyvalue.SignalStore
-import org.thoughtcrime.securesms.util.SplashScreenUtil
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.signal.appsettings.appearance.AppearanceSettingsAction
+import org.signal.appsettings.appearance.AppearanceSettingsEvent
+import org.signal.appsettings.appearance.AppearanceSettingsState
+import org.signal.appsettings.appearance.SignalPlusSettingsAction
+import org.signal.appsettings.appearance.SignalPlusSettingsEvent
+import org.signal.appsettings.routes.AppSettingsNavigationEvent
+import org.signal.appsettings.routes.AppSettingsRoute
+import org.signal.appsettings.routes.navigateBack
+import org.signal.appsettings.routes.navigateTo
+import org.signal.core.ui.compose.EventDrivenViewModel
+import org.signal.core.util.logging.Log
+import org.signal.locale.LanguageAvailability
+import org.signal.locale.LanguageInstallStatus
+import org.signal.appsettings.R as AppSettingsR
 
-class AppearanceSettingsViewModel : ViewModel() {
-  private val store = MutableStateFlow(getState())
-  val state: StateFlow<AppearanceSettingsState> = store
+/**
+ * Drives [org.signal.appsettings.appearance.AppearanceSettingsScreen]. Navigation goes straight to [parentEventEmitter].
+ */
+class AppearanceSettingsViewModel(
+  private val parentEventEmitter: (AppSettingsNavigationEvent) -> Unit
+) : EventDrivenViewModel<AppearanceSettingsEvent>(TAG) {
 
-  fun refreshState() {
-    store.update { getState() }
+  companion object {
+    private val TAG = Log.tag(AppearanceSettingsViewModel::class)
+    private const val APK_DOWNLOAD_URL = "https://signal.org/android/apk"
   }
 
-  fun setTheme(activity: Activity?, theme: Theme) {
-    store.update { it.copy(theme = theme) }
-    SignalStore.settings.theme = theme
-    SplashScreenUtil.setSplashScreenThemeIfNecessary(activity, theme)
+  private val _state = MutableStateFlow(readState())
+  private val _actions = Channel<AppearanceSettingsAction>(Channel.BUFFERED)
+  private var languageDownloadJob: Job? = null
+
+  val state: StateFlow<AppearanceSettingsState> = _state.asStateFlow()
+  val actions: Flow<AppearanceSettingsAction> = _actions.receiveAsFlow()
+
+  override suspend fun processEvent(event: AppearanceSettingsEvent) {
+    when (event) {
+      AppearanceSettingsEvent.NavigateBackClicked -> parentEventEmitter.navigateBack()
+
+      is AppearanceSettingsEvent.LanguageSelected -> {
+        val dialog = when (AppearanceSettingsRepository.getLanguageAvailability(event.language)) {
+          LanguageAvailability.Installed -> AppearanceSettingsState.Dialog.ConfirmLanguageChange(event.language, needsDownload = false)
+          LanguageAvailability.NeedsDownload -> AppearanceSettingsState.Dialog.ConfirmLanguageChange(event.language, needsDownload = true)
+          LanguageAvailability.PlayStoreDisabled -> AppearanceSettingsState.Dialog.LanguageDownloadFailed(event.language, AppearanceSettingsState.LanguageDownloadFailure.PlayStoreDisabled)
+          LanguageAvailability.PlayServicesDisabled -> AppearanceSettingsState.Dialog.LanguageDownloadFailed(event.language, AppearanceSettingsState.LanguageDownloadFailure.PlayServicesDisabled)
+          LanguageAvailability.PlayStoreMissing -> AppearanceSettingsState.Dialog.LanguageDownloadFailed(event.language, AppearanceSettingsState.LanguageDownloadFailure.PlayUnavailable)
+        }
+        _state.update { it.copy(dialog = dialog) }
+      }
+
+      AppearanceSettingsEvent.LanguageChangeConfirmed -> {
+        val dialog = _state.value.dialog as? AppearanceSettingsState.Dialog.ConfirmLanguageChange ?: return
+        installThenApply(dialog.language, showProgress = dialog.needsDownload)
+      }
+
+      AppearanceSettingsEvent.LanguageUnavailableWebsiteClicked -> {
+        _state.update { it.copy(dialog = AppearanceSettingsState.Dialog.None) }
+        _actions.send(AppearanceSettingsAction.OpenBrowserLink(APK_DOWNLOAD_URL))
+      }
+
+      AppearanceSettingsEvent.PlayStoreSettingsClicked -> {
+        _state.update { it.copy(dialog = AppearanceSettingsState.Dialog.None) }
+        _actions.send(AppearanceSettingsAction.OpenPlayStoreSettings)
+      }
+
+      AppearanceSettingsEvent.PlayServicesSettingsClicked -> {
+        _state.update { it.copy(dialog = AppearanceSettingsState.Dialog.None) }
+        _actions.send(AppearanceSettingsAction.OpenPlayServicesSettings)
+      }
+
+      AppearanceSettingsEvent.LanguageDownloadConfirmationDeclined -> {
+        if (_state.value.dialog is AppearanceSettingsState.Dialog.DownloadingLanguage) {
+          cancelLanguageDownload()
+          _state.update { it.copy(dialog = AppearanceSettingsState.Dialog.None) }
+        }
+      }
+
+      AppearanceSettingsEvent.LanguageDownloadRetried -> {
+        val dialog = _state.value.dialog as? AppearanceSettingsState.Dialog.LanguageDownloadFailed ?: return
+        installThenApply(dialog.language, showProgress = true)
+      }
+
+      is AppearanceSettingsEvent.ThemeSelected -> {
+        AppearanceSettingsRepository.setTheme(event.theme)
+        _state.update { it.copy(theme = event.theme) }
+        _actions.send(AppearanceSettingsAction.ApplySplashScreenTheme(event.theme))
+      }
+
+      AppearanceSettingsEvent.ChatColorAndWallpaperClicked -> parentEventEmitter.navigateTo(AppSettingsRoute.AppearanceRoute.Wallpaper)
+
+      AppearanceSettingsEvent.AppIconClicked -> parentEventEmitter.navigateTo(AppSettingsRoute.AppearanceRoute.AppIconSelection)
+
+      is AppearanceSettingsEvent.MessageFontSizeSelected -> {
+        AppearanceSettingsRepository.setMessageFontSize(event.size)
+        _state.update { it.copy(messageFontSize = event.size) }
+      }
+
+      AppearanceSettingsEvent.NavigationBarSizeClicked -> {
+        _state.update { it.copy(dialog = AppearanceSettingsState.Dialog.NavigationBarSize(isCompact = it.isCompactNavigationBar)) }
+      }
+
+      is AppearanceSettingsEvent.NavigationBarSizeSelected -> {
+        val dialog = _state.value.dialog as? AppearanceSettingsState.Dialog.NavigationBarSize ?: return
+        _state.update { it.copy(dialog = dialog.copy(isCompact = event.isCompact)) }
+      }
+
+      AppearanceSettingsEvent.NavigationBarSizeConfirmed -> {
+        val dialog = _state.value.dialog as? AppearanceSettingsState.Dialog.NavigationBarSize ?: return
+        AppearanceSettingsRepository.setCompactNavigationBar(dialog.isCompact)
+        _state.update { it.copy(isCompactNavigationBar = dialog.isCompact, dialog = AppearanceSettingsState.Dialog.None) }
+      }
+
+      AppearanceSettingsEvent.DialogDismissed -> {
+        if (_state.value.dialog is AppearanceSettingsState.Dialog.DownloadingLanguage) {
+          cancelLanguageDownload()
+        }
+        _state.update { it.copy(dialog = AppearanceSettingsState.Dialog.None) }
+      }
+
+      is SignalPlusSettingsEvent -> processSignalPlusEvent(event)
+    }
   }
 
-  fun setLanguage(language: String) {
-    store.update { it.copy(language = language) }
-    PlainTextKeyValueStore.language = language
-    EmojiSearchIndexDownloadJob.scheduleImmediately()
-    AppUtil.restart(AppDependencies.application)
+  private suspend fun processSignalPlusEvent(event: SignalPlusSettingsEvent) {
+    when (event) {
+      is SignalPlusSettingsEvent.InlineUrlMediaToggled -> SignalPlusSettingsRepository.setInlineUrlMediaEnabled(event.enabled)
+      is SignalPlusSettingsEvent.CustomEmojiSearchFirstToggled -> SignalPlusSettingsRepository.setCustomEmojiSearchFirst(event.enabled)
+      is SignalPlusSettingsEvent.CustomEmojiNamesAsLiteralsToggled -> SignalPlusSettingsRepository.setCustomEmojiNamesAsLiterals(event.enabled)
+      is SignalPlusSettingsEvent.ImportMethodSelected -> SignalPlusSettingsRepository.setCustomEmojiImportFromUrl(event.fromUrl)
+      SignalPlusSettingsEvent.ImportLocalPackClicked -> _actions.send(SignalPlusSettingsAction.PickLocalPack)
+      is SignalPlusSettingsEvent.LocalPackPicked -> importCustomEmojiPack { SignalPlusSettingsRepository.importLocalPack(event.uri) }
+      is SignalPlusSettingsEvent.UrlPackApplied -> {
+        if (event.zipUrl.isBlank() || event.versionUrl.isBlank()) {
+          _actions.send(SignalPlusSettingsAction.ShowToast(AppSettingsR.string.appearance_settings__enter_both_urls))
+        } else {
+          _actions.send(SignalPlusSettingsAction.ShowToast(AppSettingsR.string.appearance_settings__downloading_pack))
+          importCustomEmojiPack { SignalPlusSettingsRepository.importUrlPack(event.zipUrl, event.versionUrl) }
+        }
+      }
+    }
+
+    _state.update { it.copy(signalPlus = SignalPlusSettingsRepository.getState()) }
   }
 
-  fun setMessageFontSize(size: Int) {
-    store.update { it.copy(messageFontSize = size) }
-    SignalStore.settings.messageFontSize = size
+  /** Runs [import] without holding up other events, since a pack can take a while to download. */
+  private fun importCustomEmojiPack(import: () -> Unit) {
+    viewModelScope.launch {
+      val result = try {
+        withContext(Dispatchers.IO) { import() }
+        SignalPlusSettingsAction.ShowToast(AppSettingsR.string.appearance_settings__pack_imported)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w(TAG, "Importing a custom emote pack failed", e)
+        SignalPlusSettingsAction.ShowToast(AppSettingsR.string.appearance_settings__pack_import_failed, detail = e.message)
+      }
+
+      _state.update { it.copy(signalPlus = SignalPlusSettingsRepository.getState()) }
+      _actions.send(result)
+    }
   }
 
-  fun setInlineUrlMediaEnabled(enabled: Boolean) {
-    store.update { it.copy(inlineUrlMediaEnabled = enabled) }
-    SignalStore.settings.isInlineUrlMediaEnabled = enabled
+  private fun installThenApply(language: String, showProgress: Boolean) {
+    _state.update { it.copy(dialog = if (showProgress) AppearanceSettingsState.Dialog.DownloadingLanguage() else AppearanceSettingsState.Dialog.None) }
+    languageDownloadJob?.cancel()
+    languageDownloadJob = viewModelScope.launch {
+      AppearanceSettingsRepository.installLanguage(language).collect { installState ->
+        when (installState) {
+          is LanguageInstallStatus.Downloading -> _state.update { it.copy(dialog = AppearanceSettingsState.Dialog.DownloadingLanguage(installState.totalBytes)) }
+          is LanguageInstallStatus.NeedsPlayConfirmation -> _actions.send(AppearanceSettingsAction.ConfirmLanguageDownload(installState.sessionId))
+          is LanguageInstallStatus.Installed -> applyLanguage(language)
+          is LanguageInstallStatus.Cancelled -> _state.update { it.copy(dialog = AppearanceSettingsState.Dialog.None) }
+          is LanguageInstallStatus.Failed -> {
+            Log.w(TAG, "Language pack download failed, errorCode=${installState.playErrorCode}")
+            _state.update { it.copy(dialog = AppearanceSettingsState.Dialog.LanguageDownloadFailed(language, installState.toLanguageDownloadFailure())) }
+          }
+        }
+      }
+    }
   }
 
-  fun setCustomEmojiSearchFirst(enabled: Boolean) {
-    store.update { it.copy(customEmojiSearchFirst = enabled) }
-    SignalStore.settings.isCustomEmojiSearchFirst = enabled
+  private fun cancelLanguageDownload() {
+    languageDownloadJob?.cancel()
+    languageDownloadJob = null
   }
 
-  fun setCustomEmojiNamesAsLiterals(enabled: Boolean) {
-    store.update { it.copy(customEmojiNamesAsLiterals = enabled) }
-    SignalStore.settings.isCustomEmojiNamesAsLiterals = enabled
+  private fun applyLanguage(language: String) {
+    _state.update { it.copy(language = language, dialog = AppearanceSettingsState.Dialog.None) }
+    AppearanceSettingsRepository.applyLanguage(language)
   }
 
-  fun setCustomEmojiImportFromUrl(enabled: Boolean) {
-    store.update { it.copy(customEmojiImportFromUrl = enabled) }
-    SignalStore.settings.isCustomEmojiImportFromUrl = enabled
-  }
-
-  private fun getState(): AppearanceSettingsState {
+  private fun readState(): AppearanceSettingsState {
     return AppearanceSettingsState(
-      SignalStore.settings.theme,
-      SignalStore.settings.messageFontSize,
-      PlainTextKeyValueStore.language,
-      SignalStore.settings.useCompactNavigationBar,
-      SignalStore.settings.isInlineUrlMediaEnabled,
-      SignalStore.settings.isCustomEmojiSearchFirst,
-      SignalStore.settings.isCustomEmojiNamesAsLiterals,
-      SignalStore.settings.isCustomEmojiImportFromUrl,
-      SignalStore.settings.customEmojiPackZipUrl,
-      SignalStore.settings.customEmojiPackVersionUrl,
-      SignalStore.settings.customEmojiPackVersion,
-      SignalStore.settings.customEmojiPackLastCheck,
-      SignalStore.settings.customEmojiPackLastUpdate
+      language = AppearanceSettingsRepository.getLanguage(),
+      theme = AppearanceSettingsRepository.getTheme(),
+      messageFontSize = AppearanceSettingsRepository.getMessageFontSize(),
+      isCompactNavigationBar = AppearanceSettingsRepository.isCompactNavigationBar(),
+      isSystemThemeAvailable = AppearanceSettingsRepository.isSystemThemeAvailable(),
+      isAppIconSupported = AppearanceSettingsRepository.isAppIconSupported(),
+      signalPlus = SignalPlusSettingsRepository.getState()
     )
   }
 }

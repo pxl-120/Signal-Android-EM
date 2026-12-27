@@ -6,7 +6,7 @@ Guidance for Claude Code (and humans) working in this repository.
 
 This is a **fork of the official Signal Android client** (the GitHub `signalapp/Signal-Android`
 `main` branch, originally cloned at ~v8.8.2 and since kept current by merging upstream — last synced at
-**v8.30.1**). The vast majority of the codebase is
+**v8.40.2**). The vast majority of the codebase is
 unmodified upstream Signal and should be treated as a stable third-party dependency — **do not try
 to understand or document all of it.** Only a thin, well-contained slice has been changed.
 
@@ -54,6 +54,37 @@ signed-APK output dir:
 | `build-and-sign.sh` | Build + zipalign + sign the website-flavor release APKs with your key (`[--no-build] [abi …]`). |
 | `publish-update.sh` | Publish a self-update: writes `release/update.json` from the signed APK (default `arm64-v8a`) and creates/updates the GitHub Release `v<versionName>` with the APK + manifest (`[--build] [--draft] [--abi …]`; needs an authenticated `gh`). |
 | `release/` | Signed-APK + `update.json` output — contents are **git-ignored** (`release/.gitignore`); the dir itself is kept. |
+
+## Syncing upstream & releasing (runbook)
+
+Done every few months. Everything happens on `dev`; `main` only ever fast-forwards.
+
+1. **Fast-forward `main`.** `git fetch upstream main`, then `git fetch . upstream/main:main` (refuses anything
+   but a fast-forward), then `git push origin main`.
+2. **Preview, then merge.** `git merge-tree --write-tree --name-only dev main` lists the conflicts without
+   touching the tree. Then, on `dev`: `git merge --no-commit --no-ff main`.
+3. **Resolve — and don't trust a clean merge.** Upstream keeps moving surfaces to Compose and to
+   `:feature:*` / `:lib:*` modules, so our hook can vanish along with the file it was in, *without* a conflict.
+   - *modify/delete* conflicts mean the surface was replaced: find what replaced it and port the hook there.
+   - Diff which files use `EmojiTextView` / `EmojiImageView` / `EmojiEditText` before and after, to find
+     surfaces that moved from views to Compose (Compose text gets custom emoji from `Emojifier`).
+   - Grep new code for `EmojiUtil.isEmoji(` — each such filter drops custom tokens.
+   - Check for app-name leaks: `grep -rlE '^\s+<string name="app_name"' app/src/main/res/values-*/strings.xml`
+     should print nothing; otherwise add an overlay in `app/src/website/res/`.
+4. **Verify.** `./gradlew :Signal-Android:compileWebsiteProdReleaseJavaWithJavac`, plus the unit tests of the
+   areas touched (`:Signal-Android:testPlayProdDebugUnitTest --tests '…'`, `:feature:media-keyboard:testDebugUnitTest`,
+   `:feature:app-settings:testDebugUnitTest`, `:lib:ui-components:testDebugUnitTest`).
+5. **Commit** the merge as `Merge upstream v<version> into dev`. Fork changes go in separate commits on top.
+   Update this file: the "last synced at" version above, and any integration point that moved.
+6. **Version.** A sync brings a higher `canonicalVersionCode`, so nothing needs bumping. Only a fork-only release
+   on the *same* upstream version does: raise `currentHotfixVersion` in `app/build.gradle.kts`.
+7. **Build + sign** (arm64 is the only ABI that's published): `tools/build-and-sign.sh arm64-v8a`. It prompts for
+   the keystore passwords, so it needs a real terminal, or `SIGNALPLUS_STORE_PASS` / `SIGNALPLUS_KEY_PASS`.
+8. **Push** `dev`, then **release**: `tools/publish-update.sh`. It creates the GitHub Release `v<version>`
+   ("Signal+ <version>") with `Signal-Plus-arm64-v8a.apk` + `update.json`. **This goes live immediately**: every
+   installed Signal+ client is offered the update. Use `--draft` to look it over first.
+9. **Check**: `curl -sL https://github.com/pxl-120/Signal-Android-EM/releases/latest/download/update.json` shows the
+   new `versionCode`, and its `sha256sum` matches the APK.
 
 ## Build & branding
 
@@ -105,8 +136,7 @@ changes above are on the **website** flavor.
 
 ## Architecture of the custom emoji / inline media subsystem
 
-All new code lives in **`app/src/main/java/org/thoughtcrime/securesms/components/emoji/`** (14 new
-files). It splits into two cooperating halves.
+Nearly all new code lives in **`app/src/main/java/org/thoughtcrime/securesms/components/emoji/`**. It splits into two cooperating halves.
 
 ### A. Inline media rendering core
 
@@ -145,7 +175,6 @@ fallback. `loadBytes` resolves `http(s)://` (download), `file://`, and absolute 
 | --- | --- |
 | `CustomEmojiRegistry.java` | Loads the token→source map from the **imported pack only** (`filesDir/custom_emoji/current/emoji.json`, media under `current/media/`); empty until a pack is imported. Stores names **bare** (no colons) internally and exposes them **colon-wrapped** (`wrap`/`unwrap` at the boundary). Exposes `isCustomToken`, `getSource`, `getTokens`, `getAliases`/`getAliasToken`, `getLiterals`/`getLiteralToken`, `searchTokens` (shared query normalization + matching), `reload`. Thread-safe, lazily loaded. |
 | `CustomEmojiPackManager.java` | `importZip(Context, Uri)` — extracts a ZIP to a temp dir (with path-traversal guards), validates `emoji.json` (media resolved under `media/`), atomically rotates it into `current/`, then clears the media cache and reloads the registry. |
-| `CustomEmojiPageModel.java` | An `EmojiPageModel` with key `"Custom"` that backs the dedicated picker tab and the reaction-picker custom block. |
 | `CustomEmojiImageBinder.java` | Binds a custom token into an `ImageView` cell (picker / reaction grid) asynchronously, using the view's content-description/tag as the stable async identity guard. `createDrawable(...)` returns a standalone self-updating `InlineMediaDrawable` for hosts that take a `Drawable` instead of a view (the Compose media keyboard). |
 | `CustomEmojiAliasResolver.java` | Swaps a hand-typed completed `:alias:` → its `:token:` in the compose field (picker/autocomplete already insert the token directly). |
 | `CustomEmojiLiteralResolver.java` | Swaps a completed **literal** — a colon-free whole word (e.g. `o7`) that starts at text-start, after whitespace, or right after a colon (so it can follow a `:token:`) and is finished with a space — → its `:token:` in the compose field, consuming that one triggering space. |
@@ -153,7 +182,7 @@ fallback. `loadBytes` resolves `http(s)://` (download), `file://`, and absolute 
 
 ## Integration points (modified upstream files)
 
-~23 upstream files are modified. Grouped by surface. (Upstream moved the emoji core — `Emoji`,
+~20 upstream files are modified. Grouped by surface. (Upstream moved the emoji core — `Emoji`,
 `EmojiPageModel`, `EmojiProvider`, `EmojiUtil`, `AnimatingImageSpan`, `EmojiSource`, the category
 attrs… — into the **`:lib:emoji`** module, package **`org.signal.emoji`**; fork code imports them from there.)
 
@@ -176,11 +205,12 @@ attrs… — into the **`:lib:emoji`** module, package **`org.signal.emoji`**; f
   at once — this is what upstream Android ≥16 already does for a `ReplacementSpan`, but older releases
   only shrink the span and fail to re-layout, so without it a partial `:to` keeps rendering as an image.
 
-**Emoji picker — chat screen (Compose media keyboard)**
+**Emoji pickers (Compose, `:feature:media-keyboard`, package `org.signal.mediakeyboard`)**
 
-Upstream replaced the conversation screen's emoji picker with a Compose keyboard in the
-**`:feature:media-keyboard`** module (`org.signal.mediakeyboard`). The classic `keyboard/emoji/**`
-picker below is still used elsewhere (e.g. story replies). Custom emoji in the new keyboard:
+Every emoji picker is now this module: the chat keyboard (`MediaKeyboard`), the emoji-only keyboard for story
+replies and captions (`EmojiKeyboardView` → `EmojiKeyboard`), and the bottom sheet for reactions, member labels,
+profile about, etc. (`EmojiSheet`). They all read from **`SignalEmojiKeyboardRepository`**, so custom emoji are added
+once, there. (The classic view-based picker, and our hooks in it, are gone since v8.40.)
 - `feature/media-keyboard/.../data/EmojiKeyboardRepository.kt` — adds `EmojiKeyboardCategory.CUSTOM`
   (key `"Custom"`, string `MediaKeyboard__custom` in the module's `strings.xml`).
 - `feature/media-keyboard/.../screens/emoji/EmojiPageScreen.kt` — tab icon for `CUSTOM`.
@@ -189,47 +219,46 @@ picker below is still used elsewhere (e.g. story replies). Custom emoji in the n
   "custom first" toggle), and `getEmojiDrawable` returns `CustomEmojiImageBinder.createDrawable(...)`
   for custom tokens (rendered via accompanist `DrawablePainter`, so animation + async load just work;
   `InlineMediaDrawable` reports intrinsic size for aspect ratio).
+- `mediakeyboard/SignalEmojiSheetRepository.kt` (app) — the sheet filters its recents down to real emoji; ours lets
+  custom tokens through.
 
-**Emoji picker — classic views**
+**Emoji in views**
 - `components/emoji/EmojiImageView.java` — `setImageEmoji` routes custom tokens to
   `CustomEmojiImageBinder`, else normal Signal rendering.
-- `components/emoji/EmojiPageViewGridAdapter.java` — picker grid cell renders custom tokens via the
-  binder, else the normal emoji drawable.
-- `keyboard/emoji/EmojiKeyboardPageRepository.kt` — page order: Recents, first standard page, **custom
-  page**, remaining standard pages.
-- `keyboard/emoji/EmojiKeyboardPageCategoryMappingModel.kt` — adds `CustomMappingModel` (the tab-strip
-  model; **defined here, not in its own file**).
-- `keyboard/emoji/EmojiKeyboardPageViewModel.kt` — special-cases `CustomEmojiPageModel.KEY` in `pages`
-  and `categories` (doesn't run `"Custom"` through `EmojiCategory.forKey`).
-- `keyboard/emoji/EmojiKeyboardPageCategoriesAdapter.kt` — registers the `CustomMappingModel` view-holder factory.
-- `keyboard/emoji/EmojiPageModelExtensions.kt` — forces custom items to image cells (`EmojiModel`), not text cells.
+- `components/emoji/EmojiPageViewGridAdapter.java` — the one remaining classic grid (the quick reactions above a
+  story reply) renders custom tokens via the binder, else the normal emoji drawable.
 
 **Reactions**
-- `reactions/any/ReactWithAnyEmojiRepository.java` — inserts a custom block right after the first
-  standard reaction page.
-- `reactions/any/ReactWithAnyEmojiViewModel.java` — emits `CustomMappingModel` for the custom tab.
+- The "react with any emoji" sheet is the shared `EmojiSheet` (see *Emoji pickers* above).
 - `reactions/ReactionsConversationView.java` — groups reactions by **exact token** for custom emoji
   instead of Unicode canonicalization.
 - `messages/DataMessageProcessor.kt` — **critical**: accepts incoming reactions that are custom tokens
   (`handleReaction` / `handleStoryReaction`), which upstream would reject via `EmojiUtil.isEmoji`.
 
-**Search** (both delegate to `CustomEmojiRegistry.searchTokens(...)`, which matches by token, **alias or literal**
+**Search** (all delegate to `CustomEmojiRegistry.searchTokens(...)`, which matches by token, **alias or literal**
 and always returns the canonical token)
-- `keyboard/emoji/search/EmojiSearchRepository.kt` — merges custom tokens into picker search results.
+- `mediakeyboard/SignalEmojiKeyboardRepository.kt` — picker search (see above).
+- `keyboard/emoji/search/EmojiSearchRepository.kt` — inline `:query` search behind the autocomplete popups.
 - `conversation/ui/inlinequery/InlineQueryViewModelV2.kt` — merges custom tokens into the
   `:`-autocomplete popup (`queryEmoji`).
 
   Ordering of matched custom tokens vs. standard emoji is controlled by the **"Show custom emoji first
   in search"** toggle (`SignalStore.settings().isCustomEmojiSearchFirst()`, **default off**): off keeps
-  the upstream-like order (standard first, custom appended); on lists custom matches first. Both
-  surfaces read the flag (`EmojiSearchRepository.mergeCustomTokens`, `InlineQueryViewModelV2.queryEmoji`).
+  the upstream-like order (standard first, custom appended); on lists custom matches first. All three
+  read the flag.
 
 **Settings / import** — a "Signal+ settings" section in Settings → Appearance
-- `components/settings/app/appearance/AppearanceSettingsFragment.kt` (+ `AppearanceSettingsState.kt` /
-  `AppearanceSettingsViewModel.kt`) — the section header, the **"Render link images & GIFs inline"**
-  `ToggleRow` (privacy opt-in), the **"Show custom emoji first in search"** `ToggleRow` (search-ordering
-  opt-in, default off), the **"Type custom emoji without colons"** `ToggleRow` (treat every token/alias as
-  a literal, default off), and a **pack source** `RadioListRow` (Local file / From URL):
+Upstream split the Appearance screen into a stateless screen in **`:feature:app-settings`** (package
+`org.signal.appsettings.appearance`) and a view model + storage in the app. Ours follows the same split, in its own files:
+- `feature/app-settings/.../appearance/SignalPlusSettings.kt` — state, events, actions and UI of the section
+  (`LazyListScope.signalPlusSettings`), with its strings in that module's `res/values/signal_plus_strings.xml`.
+  Hooked into `AppearanceSettingsScreen.kt` (one call) and `AppearanceSettingsState.kt` (one field, `signalPlus`).
+- `components/settings/app/appearance/SignalPlusSettingsRepository.kt` (app) — storage and pack import, driven by
+  `AppearanceSettingsViewModel.processSignalPlusEvent`; `AppearanceSettingsEntry.kt` hosts the file picker and toasts.
+- The section has the **"Render link images & GIFs inline"** `ToggleRow` (privacy opt-in), the **"Show custom emoji
+  first in search"** `ToggleRow` (search-ordering opt-in, default off), the **"Type custom emoji without colons"**
+  `ToggleRow` (treat every token/alias as a literal, default off), and a **pack source** `RadioListRow` (Local file /
+  From URL):
   - *Local file* → "Import custom emote pack" `TextRow` → `OpenDocument()` →
     `CustomEmojiPackManager.importZip(uri)` (background thread).
   - *From URL* → two `TextFields` (pack `.zip` URL, version URL) + "Download & apply" →
@@ -251,10 +280,6 @@ and always returns the canonical token)
 - `ApplicationContext.java` — an `AppStartup.addPostRender` task dispatches
   `CustomEmojiPackUpdater.checkForUpdate(...)` to a background executor on every launch (re-imports if the
   remote version changed; no-op unless the URL method is active).
-
-**Resources**
-- `res/values/strings.xml` — adds `appearance_settings__import_custom_emote_pack` and
-  `custom_emoji__category` ("Custom").
 
 ## Custom emoji pack format
 
@@ -394,16 +419,15 @@ app/src/main/java/.../components/emoji/
   InlineMediaParser/Drawable/Span/Provider/
   Deleter                                    # inline media rendering core
   CustomEmojiRegistry/Parser/PackManager/
-  PageModel/ImageBinder                      # custom emoji pack + registry
+  ImageBinder                                # custom emoji pack + registry
 app/src/main/java/.../components/ComposeText.java          # compose live preview + popup suppression
 app/src/main/java/.../conversation/ConversationItem.java   # link-preview suppression
-app/src/main/java/.../keyboard/emoji/**                    # classic picker tab integration
-app/src/main/java/.../mediakeyboard/SignalEmojiKeyboardRepository.kt  # Compose chat keyboard: custom tab/search/drawables
+app/src/main/java/.../mediakeyboard/                       # all Compose emoji pickers: custom tab/search/drawables
 feature/media-keyboard/                      # +CUSTOM category (enum, icon, string)
-app/src/main/java/.../reactions/**                         # custom reactions
+app/src/main/java/.../reactions/ReactionsConversationView.java         # group custom reactions by token
 app/src/main/java/.../messages/DataMessageProcessor.kt     # accept incoming token reactions
-app/src/main/java/.../keyboard/emoji/search/EmojiSearchRepository.kt   # picker search
+app/src/main/java/.../keyboard/emoji/search/EmojiSearchRepository.kt   # inline ":" search
 app/src/main/java/.../conversation/ui/inlinequery/InlineQueryViewModelV2.kt  # ":" autocomplete
-app/src/main/java/.../settings/app/appearance/AppearanceSettingsFragment.kt  # pack import UI
-app/src/main/res/values/strings.xml          # +2 strings
+feature/app-settings/.../appearance/SignalPlusSettings.kt              # "Signal+ settings" UI + strings
+app/src/main/java/.../settings/app/appearance/SignalPlusSettingsRepository.kt  # ...and its storage / pack import
 ```
