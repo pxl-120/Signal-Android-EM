@@ -27,7 +27,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.signal.emoji.Emojifier
-import org.thoughtcrime.securesms.groups.memberlabel.MemberLabel
+import org.thoughtcrime.securesms.groups.memberlabel.MemberLabelLimits
 import org.thoughtcrime.securesms.testutil.MockAppDependenciesRule
 import org.thoughtcrime.securesms.testutil.MockSignalStoreRule
 
@@ -100,11 +100,12 @@ class CustomInlineMediaTest {
   @Test
   fun `a label field keeps an alias whose token would not fit`() {
     val field = field()
+    field.setText(CustomEmojiPackRule.LONG_TOKEN.repeat(7))
 
-    field.type("sixteen letters! :pepe:")
+    field.type(":long:")
 
-    assertThat(field.text.toString()).isEqualTo("sixteen letters! :pepe:")
-    assertThat(field.mediaSpans()).isEmpty()
+    assertThat(field.text.toString()).isEqualTo(CustomEmojiPackRule.LONG_TOKEN.repeat(7) + ":long:")
+    assertThat(field.mediaSpans()).hasSize(7)
   }
 
   private fun emojify(text: String): Pair<AnnotatedString, Map<String, InlineTextContent>> {
@@ -121,7 +122,7 @@ class CustomInlineMediaTest {
   }
 
   private fun field(): EditText {
-    return EditText(ApplicationProvider.getApplicationContext()).also { InlineMediaTextWatcher.attach(it, MemberLabel::fitsLabelLimits) }
+    return EditText(ApplicationProvider.getApplicationContext()).also { InlineMediaTextWatcher.attach(it, MemberLabelLimits::fits) }
   }
 
   private fun EditText.type(characters: String) = characters.forEach { text.append(it) }

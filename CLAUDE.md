@@ -245,13 +245,18 @@ once, there. (The classic view-based picker, and our hooks in it, are gone since
 
 **Group member labels** (`groups/memberlabel/`; the emote before the text + the text itself)
 - `MemberLabel.kt` — `sanitizeEmoji` is what upstream uses to drop any label emoji that isn't Unicode, on save *and*
-  on display; ours also accepts a registered `:token:`. Signal's limits still apply: 48 bytes for the emoji, and 24
-  characters for the text, where a token counts as all of its characters.
+  on display; ours also accepts a registered `:token:`.
+- `MemberLabelLimits.kt` (ours) — how much fits. Signal's 24 characters / 96 bytes apply to the text, on save *and* on
+  display, but a registered token counts as **one** character. The server only checks encrypted sizes, which leaves 479
+  bytes for the whole label and 31 for the emoji before it (upstream's own check says 48, and saving a longer one fails).
+  A half-typed `:name` may go over the limit in the field (`truncateWhileTyping`); saving is blocked until it fits.
 - `MemberLabelTextField.kt` — replaces upstream's Compose text field with a view-backed one, so tokens are drawn while
   typing. An alias/literal is only swapped for its token if the result still fits the limit.
-- `MemberLabelFragment.kt` — uses that field; draws a custom emote in the picker button; says so if a name is too long.
+- `MemberLabelViewModel.kt` — truncates, counts down and enables saving by `MemberLabelLimits`.
+- `MemberLabelFragment.kt` — uses that field; draws a custom emote in the picker button; says so if an emoji is too long.
 - Display needs nothing of its own: the chat header is an `EmojiTextView`, everything else goes through `Emojifier`.
-- Stock Signal drops the emote before the text, and shows tokens in the text as plain `:token:`.
+- Stock Signal drops the emote before the text, and shows tokens in the text as plain `:token:`. Stock Android and iOS
+  also cut the label to 24 characters with every one of the token's counted, as does Signal+ up to v8.40.2.
 
 **Search** (all delegate to `CustomEmojiRegistry.searchTokens(...)`, which matches by token, **alias or literal**
 and always returns the canonical token)

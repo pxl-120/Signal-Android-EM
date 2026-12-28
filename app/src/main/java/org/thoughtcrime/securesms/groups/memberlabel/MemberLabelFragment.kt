@@ -166,8 +166,9 @@ class MemberLabelFragment : ComposeFragment(), ReactWithAnyEmojiBottomSheetDialo
   }
 
   override fun onReactWithAnyEmojiSelected(emoji: String) {
-    if (isCustomEmoji(emoji) && MemberLabel.sanitizeEmoji(emoji) == null) {
-      Toast.makeText(requireContext(), R.string.GroupMemberLabel__custom_emoji_name_too_long, Toast.LENGTH_LONG).show()
+    if (MemberLabelLimits.isEmojiTooLong(emoji)) {
+      val message = if (isCustomEmoji(emoji)) R.string.GroupMemberLabel__custom_emoji_name_too_long else R.string.GroupMemberLabel__emoji_too_long
+      Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
     } else {
       viewModel.onLabelEmojiChanged(emoji)
     }

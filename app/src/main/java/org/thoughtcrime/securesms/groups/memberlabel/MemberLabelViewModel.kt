@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.signal.core.models.recipients.RecipientId
-import org.signal.core.util.StringUtil
 import org.signal.core.util.concurrent.SignalDispatchers
 import org.signal.core.util.groups.GroupInsufficientRightsException
 import org.signal.core.util.isNotNullOrBlank
@@ -78,7 +77,7 @@ class MemberLabelViewModel(
   }
 
   fun onLabelTextChanged(text: String) {
-    val truncatedText = MemberLabel.truncateLabelText(text)
+    val truncatedText = MemberLabelLimits.truncateWhileTyping(text)
     internalUiState.update {
       it.copy(
         labelText = truncatedText,
@@ -186,12 +185,12 @@ data class MemberLabelUiState(
   val sanitizedLabelText: String get() = MemberLabel.sanitizeLabelText(labelText)
 
   val remainingCharacters: Int
-    get() = MemberLabel.MAX_LABEL_GRAPHEMES - StringUtil.getGraphemeCount(sanitizedLabelText)
+    get() = MemberLabelLimits.remainingCharacters(MemberLabel.normalizeLabelText(labelText))
 
   val isSaveEnabled: Boolean
     get() {
       val isCleared = sanitizedLabelText.isEmpty() && labelEmoji.isEmpty()
-      val graphemeCount = StringUtil.getGraphemeCount(sanitizedLabelText)
+      val graphemeCount = MemberLabel.MAX_LABEL_GRAPHEMES - remainingCharacters
       val hasValidLabel = graphemeCount in MemberLabel.MIN_LABEL_GRAPHEMES..MemberLabel.MAX_LABEL_GRAPHEMES
       return hasChanges && (hasValidLabel || isCleared) && saveState != SaveState.InProgress
     }

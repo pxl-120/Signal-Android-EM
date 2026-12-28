@@ -5,6 +5,7 @@
 
 package org.thoughtcrime.securesms.groups.memberlabel
 
+import android.text.InputFilter
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -38,7 +39,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import org.signal.core.ui.compose.SignalIcons
-import org.signal.core.util.ByteLimitInputFilter
 import org.signal.emoji.EmojiTextInput
 import org.signal.emoji.EmojiTextInputParams
 import org.thoughtcrime.securesms.R
@@ -47,6 +47,15 @@ import org.thoughtcrime.securesms.components.emoji.SignalEmojiTextInput
 
 private const val COUNTDOWN_DISPLAY_THRESHOLD = 9
 private const val COUNTDOWN_WARN_THRESHOLD = 5
+
+/** Stops typing at the label's limits, rather than letting [MemberLabelViewModel] cut off the end of the label. */
+private val LABEL_LIMIT_FILTER = InputFilter { source, start, end, dest, destStart, destEnd ->
+  val inserted = source.substring(start, end)
+  val accepted = MemberLabelLimits.truncateInserted(before = dest.substring(0, destStart), inserted = inserted, after = dest.substring(destEnd))
+
+  // Null keeps what's inserted as it is, along with its spans.
+  accepted.takeIf { it != inserted }
+}
 
 /**
  * The field for editing a member label's text. Looks like [org.signal.core.ui.compose.ClearableTextField], but edits
@@ -86,8 +95,7 @@ fun MemberLabelTextField(
     onImeAction = onDone,
     autofillHint = null,
     focusRequester = focusRequester,
-    interactionSource = interactionSource,
-    maxCharacters = MemberLabel.MAX_LABEL_GRAPHEMES
+    interactionSource = interactionSource
   )
 
   Column(modifier = modifier) {
@@ -123,8 +131,8 @@ private fun LabelInput(params: EmojiTextInputParams) {
       params = params,
       modifier = Modifier,
       onViewCreated = { view ->
-        view.filters += ByteLimitInputFilter(MemberLabel.MAX_LABEL_BYTES)
-        InlineMediaTextWatcher.attach(view, MemberLabel::fitsLabelLimits)
+        view.filters += LABEL_LIMIT_FILTER
+        InlineMediaTextWatcher.attach(view, MemberLabelLimits::fits)
       }
     )
   }

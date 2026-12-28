@@ -16,9 +16,15 @@ import java.io.File
 
 /**
  * Installs an imported custom emoji pack for the length of a test: `:pepega:` (square, with the alias `pepe` and the
- * literal `o7`), `:wide:` (three times as wide as it's tall), and `:remote:`, which lives on a server.
+ * literal `o7`), `:wide:` (three times as wide as it's tall), `:remote:`, which lives on a server, and [LONG_TOKEN], which
+ * has the alias `long`.
  */
 class CustomEmojiPackRule : ExternalResource() {
+
+  companion object {
+    /** 62 bytes. */
+    val LONG_TOKEN = ":${"x".repeat(60)}:"
+  }
 
   private val application: Application
     get() = ApplicationProvider.getApplicationContext()
@@ -38,7 +44,7 @@ class CustomEmojiPackRule : ExternalResource() {
           { "token": "pepega", "file": "pepega.png", "aliases": ["pepe"], "literals": ["o7"] },
           { "token": "wide", "file": "wide.png" },
           { "token": "remote", "url": "https://example.org/remote.webp" },
-          { "token": "${"x".repeat(60)}", "file": "pepega.png" }
+          { "token": "${LONG_TOKEN.trim(':')}", "file": "pepega.png", "aliases": ["long"] }
         ]
       }
       """.trimIndent()

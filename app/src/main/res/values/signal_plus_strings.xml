@@ -2,4 +2,5 @@
 <!-- Signal+ fork strings, kept apart from upstream's strings.xml so that syncs don't conflict. -->
 <resources>
     <string name="GroupMemberLabel__custom_emoji_name_too_long" translatable="false">This emote\'s name is too long to use in a label</string>
+    <string name="GroupMemberLabel__emoji_too_long" translatable="false">This emoji can\'t be used in a label</string>
 </resources>

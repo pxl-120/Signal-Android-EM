@@ -24,4 +24,7 @@ object CustomInlineMediaSource : InlineMediaSource {
     // Tokens and inline URLs are both wrapped in colons, so most text can skip being checked against every token.
     return if (':' in text) InlineMediaProvider.findInlineMedia(AppDependencies.application, text) else emptyList()
   }
+
+  /** Just the custom emoji out of [find], including any that aren't allowed to load. */
+  fun findCustomEmoji(text: String): List<InlineMedia> = find(text).filter { isCustomEmoji(text.substring(it.start, it.end)) }
 }

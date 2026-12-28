@@ -62,7 +62,7 @@ class MemberLabelTextFieldTest {
     composeTestRule.setContent {
       MemberLabelTextField(
         value = label,
-        onValueChange = { label = MemberLabel.truncateLabelText(it) },
+        onValueChange = { label = MemberLabelLimits.truncateWhileTyping(it) },
         remainingCharacters = 24,
         hasClearableContent = false,
         onClear = {},
@@ -93,9 +93,48 @@ class MemberLabelTextFieldTest {
   fun `the label stops at its limit`() {
     type(":pepega: and then much too much text")
 
-    assertThat(label).isEqualTo(":pepega: and then much t")
+    assertThat(label).isEqualTo(":pepega: and then much too much")
     assertThat(editText().text.toString()).isEqualTo(label)
     assertThat(emoteCount()).isEqualTo(1)
+  }
+
+  @Test
+  fun `a full label has room for as many emotes as characters`() {
+    repeat(26) { type(":pepega:") }
+
+    assertThat(label).isEqualTo(":pepega:".repeat(24))
+    assertThat(editText().text.toString()).isEqualTo(label)
+    assertThat(emoteCount()).isEqualTo(24)
+  }
+
+  @Test
+  fun `an emote can be typed as the last character, by its name or an alias`() {
+    type("a".repeat(23) + ":wide:")
+    assertThat(label).isEqualTo("a".repeat(23) + ":wide:")
+
+    composeTestRule.runOnUiThread { editText().text.delete(22, editText().length()) }
+    type("a:pepe:!")
+    assertThat(label).isEqualTo("a".repeat(23) + ":pepega:")
+    assertThat(emoteCount()).isEqualTo(1)
+  }
+
+  @Test
+  fun `an emote can be typed in the middle of a nearly full label`() {
+    type("front" + "b".repeat(18))
+    ":pepega:x".forEachIndexed { index, character -> insert(character.toString(), at = 5 + index) }
+
+    assertThat(label).isEqualTo("front:pepega:" + "b".repeat(18))
+    assertThat(editText().text.toString()).isEqualTo(label)
+    assertThat(emoteCount()).isEqualTo(1)
+  }
+
+  @Test
+  fun `pasted text is cut to what fits, without splitting an emote`() {
+    type("a".repeat(20))
+    insert("b:pepega:c:wide:d")
+
+    assertThat(label).isEqualTo("a".repeat(20) + "b:pepega:c:wide:")
+    assertThat(editText().text.toString()).isEqualTo(label)
   }
 
   @Test
@@ -112,8 +151,8 @@ class MemberLabelTextFieldTest {
     characters.forEach { insert(it.toString()) }
   }
 
-  private fun insert(characters: String) {
-    composeTestRule.runOnUiThread { editText().run { text.insert(length(), characters) } }
+  private fun insert(characters: String, at: Int = editText().length()) {
+    composeTestRule.runOnUiThread { editText().text.insert(at, characters) }
     composeTestRule.waitForIdle()
   }
 
