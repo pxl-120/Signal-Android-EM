@@ -15,6 +15,8 @@
 #   5. Create/update a GitHub Release tagged v<versionName>, attaching the APK (as a
 #      STABLE asset name) and update.json — so the baked-in
 #      .../releases/latest/download/... URLs always resolve to the newest release.
+#      A fork-only release (currentHotfixVersion N > 0) is tagged v<versionName>.N, so that it
+#      doesn't replace the release it builds on. The app itself still shows <versionName>.
 #
 # Usage:
 #   tools/publish-update.sh [--build] [--draft] [--abi <name>]
@@ -110,6 +112,13 @@ VERSION_CODE="$(printf '%s\n' "$badging" | sed -nE "s/.*versionCode='([0-9]+)'.*
 VERSION_NAME="$(printf '%s\n' "$badging" | sed -nE "s/.*versionName='([^']+)'.*/\1/p" | head -1)"
 [[ -n "$VERSION_CODE" && -n "$VERSION_NAME" ]] || die "Could not read versionCode/versionName from APK."
 
+# The last two digits of versionCode are possibleHotfixVersions[currentHotfixVersion] (app/build.gradle.kts),
+# which counts up from 1 and skips every multiple of 10.
+hotfix_digits=$(( VERSION_CODE % 100 ))
+HOTFIX=$(( hotfix_digits - 1 - hotfix_digits / 10 ))
+RELEASE_VERSION="$VERSION_NAME"
+(( HOTFIX > 0 )) && RELEASE_VERSION="$VERSION_NAME.$HOTFIX"
+
 SHA256="$(sha256sum "$APK" | cut -d' ' -f1)"
 # uploadTimestamp is informational for the website flavor (it updates purely on versionCode),
 # but ApkUpdateJob logs it, so stamp it with the build's mtime for reproducibility.
@@ -120,6 +129,7 @@ APK_URL="https://github.com/$GH_REPO/releases/latest/download/$ASSET_APK_NAME"
 log "repo:        $GH_REPO"
 log "versionName: $VERSION_NAME"
 log "versionCode: $VERSION_CODE"
+log "release:     v$RELEASE_VERSION"
 log "sha256:      $SHA256"
 
 # ---- write the manifest (schema: ApkUpdateJob.UpdateDescriptor) --------------
@@ -140,9 +150,10 @@ STABLE_APK="$RELEASE_DIR/$ASSET_APK_NAME"
 cp -f "$APK" "$STABLE_APK"
 
 # ---- create or update the GitHub release ------------------------------------
-TAG="v$VERSION_NAME"
-create_flags=(--title "Signal+ $VERSION_NAME" --notes "Automated Signal+ build $VERSION_NAME (versionCode $VERSION_CODE).")
-[[ $DRAFT -eq 1 ]] && create_flags+=(--draft)
+TAG="v$RELEASE_VERSION"
+create_flags=(--title "Signal+ $RELEASE_VERSION" --notes "Automated Signal+ build $RELEASE_VERSION (versionCode $VERSION_CODE).")
+# Left to itself, GitHub decides which release is the latest, and the updater's URL depends on it.
+if [[ $DRAFT -eq 1 ]]; then create_flags+=(--draft); else create_flags+=(--latest); fi
 
 if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
   log "Release $TAG exists — updating assets (--clobber)."
@@ -153,6 +164,6 @@ else
 fi
 
 echo
-log "Published. Installed Signal+ clients with a LOWER versionCode will update to $VERSION_NAME."
+log "Published. Installed Signal+ clients with a LOWER versionCode will update to $RELEASE_VERSION."
 warn "Same-version rebuilds share versionCode $VERSION_CODE and will NOT trigger an update —"
-warn "bump canonicalVersionCode (or sync newer upstream) to push a new one."
+warn "raise currentHotfixVersion (or sync newer upstream) to push a new one."

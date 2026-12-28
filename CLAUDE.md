@@ -52,7 +52,7 @@ signed-APK output dir:
 | Path | Contents |
 | --- | --- |
 | `build-and-sign.sh` | Build + zipalign + sign the website-flavor release APKs with your key (`[--no-build] [abi …]`). |
-| `publish-update.sh` | Publish a self-update: writes `release/update.json` from the signed APK (default `arm64-v8a`) and creates/updates the GitHub Release `v<versionName>` with the APK + manifest (`[--build] [--draft] [--abi …]`; needs an authenticated `gh`). |
+| `publish-update.sh` | Publish a self-update: writes `release/update.json` from the signed APK (default `arm64-v8a`) and creates/updates the GitHub Release `v<versionName>` (`v<versionName>.<N>` for hotfix N) with the APK + manifest (`[--build] [--draft] [--abi …]`; needs an authenticated `gh`). |
 | `release/` | Signed-APK + `update.json` output — contents are **git-ignored** (`release/.gitignore`); the dir itself is kept. |
 
 ## Syncing upstream & releasing (runbook)
@@ -77,7 +77,9 @@ Done every few months. Everything happens on `dev`; `main` only ever fast-forwar
 5. **Commit** the merge as `Merge upstream v<version> into dev`. Fork changes go in separate commits on top.
    Update this file: the "last synced at" version above, and any integration point that moved.
 6. **Version.** A sync brings a higher `canonicalVersionCode`, so nothing needs bumping. Only a fork-only release
-   on the *same* upstream version does: raise `currentHotfixVersion` in `app/build.gradle.kts`.
+   on the *same* upstream version does: raise `currentHotfixVersion` in `app/build.gradle.kts`, and
+   **set it back to 0** when syncing the next one (the merge won't). The app still shows the plain version, but its
+   GitHub Release gets the number added: `v8.40.2.1` is hotfix 1.
 7. **Build + sign** (arm64 is the only ABI that's published): `tools/build-and-sign.sh arm64-v8a`. It prompts for
    the keystore passwords, so it needs a real terminal, or `SIGNALPLUS_STORE_PASS` / `SIGNALPLUS_KEY_PASS`.
 8. **Push** `dev`, then **release**: `tools/publish-update.sh`. It creates the GitHub Release `v<version>`
@@ -113,7 +115,7 @@ Consequences:
   - Every published APK **must be signed with the same release key** (`~/signal-plus-release.jks`),
     or Android refuses the update.
   - `versionCode` comes from upstream (`canonicalVersionCode`), so a rebuild of the same upstream version
-    doesn't trigger an update. Ship fork-only changes by bumping it or by syncing a newer upstream.
+    doesn't trigger an update. Ship fork-only changes by raising `currentHotfixVersion` or by syncing a newer upstream.
   - The release asset has a stable name (`Signal-Plus-<abi>.apk`, default `arm64-v8a`), so the
     `latest/download` URLs always resolve to the newest release. Only that ABI self-updates.
 - Branding lives in **`app/src/website/res/`** (website-flavor resource overlay):
